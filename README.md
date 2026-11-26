@@ -87,11 +87,39 @@ python FedJQCD.py --dataset Shakespeare --shakespeare-dir "/path/to/Shakespeare"
 | `--rounds`, `--local-epochs`, `--batch-size` | `10`, `1`, `64` | Communication rounds, local passes through each selected client's data, and training batch size. |
 | `--eta-local`, `--eta-global` | `0.02`, `1.0` | Local SGD and server model learning rates. |
 | `--noniid`, `--noniid-alpha` | Off, `0.5` | Enable the label-wise Dirichlet split for image data and set its concentration. Shakespeare uses the supplied client partitions. |
-| `--quant-bits`, `--group-size` | `4`, `64` | Bit width and group size shared by the model and control channels. Bit widths of 1, 2, 4, and 8 are available. |
 | `--seeds` | `0` | One or more seeds. Each seed starts a fresh run. |
 | `--output` | `results/metrics.csv` | Destination CSV. Existing files at that path are replaced. |
 
 Run `python FedJQCD.py --help` for the full option list.
+
+### Quantization and error feedback
+
+| Channel | Quantization in this repository | Error feedback in this repository |
+| --- | --- | --- |
+| Model update | `--quant-bits` and `--group-size` set the quantization of the uploaded model increment. The global model is distributed at full precision. | Always enabled. Each client stores a model-update residual. |
+| Control-variate update | The same `--quant-bits` and `--group-size` also apply to the uploaded control increment and the simulated global-control downlink. | Always enabled on the control-variate upload. Each client stores a separate control-update residual. |
+
+Both channels share the CLI settings. The default is `--quant-bits 4 --group-size 64`,
+with supported bit widths of 1, 2, 4, and 8. The residual on either channel is
+the compensated input minus its reconstruction. The control downlink uses
+quantization directly.
+
+### Error-feedback ablations in the upstream runner
+
+The [upstream CLI](https://github.com/tao-xiaoyan/FedJQCD/blob/a08cfe705945233e60e7a8a806efe2d206661a74/FedJQCD.py)
+exposes separate channel switches for ablation runs:
+
+| Channel | Enable quantization | Set bit width and group size | Enable error feedback |
+| --- | --- | --- | --- |
+| Model update | `--use-quant` | `--quant-bits`, `--group-size` | `--use-ef` |
+| Control-variate update | `--quant-control` | `--quant-control-bits`, `--quant-control-group-size` | `--ef-control` |
+
+In the upstream CLI, `--ef-variant` selects a shared feedback rule for the
+enabled uplink channels. `residual` stores the raw quantization residual,
+`momentum` adds a fraction of the preceding feedback state (`--ef-beta`),
+`normalized` divides the residual by the compensated input's L2 norm plus
+a small numerical constant, and `clipped` bounds residual entries using
+`--ef-clip`. The standalone runner uses the `residual` rule on both uploads.
 
 ## Metrics and communication accounting
 
