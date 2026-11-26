@@ -1,63 +1,128 @@
-# FedJQCD Lite
+# FedJQCD Standalone
 
-Standalone PyTorch implementation of FedJQCD (*Jointly Correcting
-Quantization Bias and Client Drift in Heterogeneous Federated Learning*).
-It runs client-drift correction with groupwise stochastic quantization and
-separate residual error feedback for the model update and the control-variate
-update. Both channels default to 4 bits and groups of 64 parameters.
+A PyTorch implementation of **Jointly Correcting Quantization Bias and Client
+Drift in Heterogeneous Federated Learning (FedJQCD)**. The implementation uses
+control variates to correct local SGD updates and maintains separate error
+feedback states for quantizing model and control-variate updates. Both upload
+channels use **4-bit stochastic quantization with a group size of 64** by default.
 
-| File | Purpose |
-| --- | --- |
-| [fedjqcd_core.py](fedjqcd_core.py) | Quantization, client updates, and server aggregation |
-| [FedJQCD.py](FedJQCD.py) | Dataset loading, training, evaluation, and CSV metrics |
+## Installation
+
+Use Python 3.10–3.13. The requirements pair PyTorch 2.8.0 with torchvision 0.23.0.
+Run the commands below from a terminal with Python and Git available.
+
+~~~sh
+git clone https://github.com/tao-xiaoyan/FedJQCD-Standalone.git
+cd FedJQCD-Standalone
+python -m pip install -r requirements.txt
+~~~
+
+The runner defaults to `--device auto`, which selects CUDA when available and
+otherwise runs on CPU. Use `--device cpu` to force CPU execution or `--device cuda`
+to require a CUDA-capable PyTorch installation.
 
 ## Quick start
 
-Use Python 3.10–3.13. Install dependencies, then run one CPU round on a
-Dirichlet non-IID MNIST partition. Torchvision downloads MNIST on the first run.
+Run one communication round with two clients on a Dirichlet non-IID MNIST
+partition. Torchvision downloads the dataset on the first run. The command
+prints per-round accuracy and estimated uplink volume and saves them to
+`results/metrics.csv`.
 
-```sh
-python -m pip install -r requirements.txt
+~~~sh
 python FedJQCD.py --dataset MNIST --device cpu --num-clients 2 --rounds 1 --noniid
-```
+~~~
 
-Use `--dataset CIFAR10` for CIFAR-10. Image runs evaluate on the standard
-torchvision test split. `--device auto` selects CUDA when available.
+## How FedJQCD works
 
-For Shakespeare, provide the trusted, prepared client shards from the original
-repository. Use the directory that contains `train/0.npz`, `test/0.npz`, and
-the other numbered shards. The upstream format uses pickled NumPy objects.
-The runner uses the train and test shards for client IDs 0 through
-`--num-clients - 1`.
+1. **Broadcast.** The server sends full-precision model weights and each
+   selected client simulates receiving a quantized copy of the global control
+   variate.
+2. **Local training.** Each selected client runs local SGD with the correction
+   `received global control − local control`. The change in weights and the
+   actual number of SGD steps determine the raw control-variate increment.
+3. **Dual error feedback.** On each upload channel, the client adds the previous
+   residual to the new increment, quantizes the result, and stores the
+   difference between the compensated input and its reconstruction. The client
+   updates its local control variate with the reconstructed control increment.
+4. **Server aggregation.** The server averages the reconstructed model
+   increments across selected clients and applies the server learning rate.
+   It scales the mean reconstructed control increment by the fraction of
+   clients selected before adding it to the global control variate.
 
-```sh
-python FedJQCD.py --dataset Shakespeare --shakespeare-dir /path/to/Shakespeare --num-clients 2 --rounds 1
-```
+Quantization uses a separate minimum and scale for each group of flattened
+parameters, with stochastic rounding inside the group. A final short group
+uses its own range, and constant groups reconstruct to their constant value.
 
-Run `python FedJQCD.py --help` for all options. Each run writes one row per seed
-and round to `results/metrics.csv` by default. The file is replaced on the next
-run, or you can choose a different path with `--output`. Accuracy is a fraction
-between 0 and 1. `--c` sets the fraction of nonempty clients selected per round.
+## Datasets and example runs
 
-## Implementation scope
+| Dataset | Preparation | Model and evaluation |
+| --- | --- | --- |
+| MNIST | Downloaded by torchvision into the data directory. Supports a shuffled split or a label-wise Dirichlet split. | CNN, standard torchvision test set |
+| CIFAR-10 | Downloaded by torchvision. Uses the same partition options as MNIST, with random crops and horizontal flips during training. | CNN, standard torchvision test set |
+| Shakespeare | Requires numbered client shards in `train/` and `test/`. | Character LSTM, combined test shards for the configured clients |
 
-The server sends full-precision model weights. Each selected client simulates
-receiving a quantized copy of the global control variate. Clients apply residual
-feedback to both upload channels and update their local control state with the
-reconstructed control delta. The server averages the selected model updates
-and scales the control update by the selected fraction of clients.
+**CIFAR-10.** The following example runs three seeds with ten configured clients,
+50% round participation, and Dirichlet concentration 0.1. The settings
+illustrate how to configure a run.
 
-Cumulative uplink bits estimate two packed messages per selected client per
-round. Each group in each message accounts for two FP32 metadata values, the
-scale and the minimum. The simulation computes reconstructed values directly
-in PyTorch.
+~~~sh
+python FedJQCD.py --dataset CIFAR10 --num-clients 10 --c 0.5 --rounds 20 --noniid --noniid-alpha 0.1 --seeds 0 1 2 --output results/cifar10_noniid.csv
+~~~
 
-This standalone runner uses its own defaults, simulated uplink accounting,
-and corrected groupwise reconstruction, including for constant and partial
-groups. The quick-start commands illustrate the implementation. Reproducing
-paper tables requires the corresponding experiment configurations and
-implementation revision.
+**Shakespeare.** Point `--shakespeare-dir` to the folder containing the prepared
+`train/0.npz` and `test/0.npz` files and the other numbered shards. The runner
+loads client IDs 0 through `--num-clients - 1`. Use trusted shards because the
+upstream format contains pickled NumPy objects. The prepared shards are
+available in the [upstream Shakespeare dataset](https://github.com/tao-xiaoyan/FedJQCD/tree/a08cfe705945233e60e7a8a806efe2d206661a74/dataset/Shakespeare).
 
-Based on the FedJQCD runner and Shakespeare support code from the
-[upstream repository](https://github.com/tao-xiaoyan/FedJQCD/tree/a08cfe705945233e60e7a8a806efe2d206661a74).
-The code is licensed under the [Apache License 2.0](LICENSE).
+~~~sh
+python FedJQCD.py --dataset Shakespeare --shakespeare-dir "/path/to/Shakespeare" --num-clients 2 --rounds 1 --device cpu --output results/shakespeare.csv
+~~~
+
+## Training options
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `--num-clients`, `--c` | `10`, `1.0` | Configured client count and round participation fraction. Sampling uses nonempty training partitions. |
+| `--rounds`, `--local-epochs`, `--batch-size` | `10`, `1`, `64` | Communication rounds, local passes through each selected client's data, and training batch size. |
+| `--eta-local`, `--eta-global` | `0.02`, `1.0` | Local SGD and server model learning rates. |
+| `--noniid`, `--noniid-alpha` | Off, `0.5` | Enable the label-wise Dirichlet split for image data and set its concentration. Shakespeare uses the supplied client partitions. |
+| `--quant-bits`, `--group-size` | `4`, `64` | Bit width and group size shared by the model and control channels. Bit widths of 1, 2, 4, and 8 are available. |
+| `--seeds` | `0` | One or more seeds. Each seed starts a fresh run. |
+| `--output` | `results/metrics.csv` | Destination CSV. Existing files at that path are replaced. |
+
+Run `python FedJQCD.py --help` for the full option list.
+
+## Metrics and communication accounting
+
+The output has one row per seed and communication round. `train_loss` is the
+mean of the selected clients' average batch losses. `test_loss` is the mean
+per-example test loss, and `accuracy` is reported as a fraction from 0 to 1.
+
+For a model with $P$ parameters, bit width $b$, and group size $G$, the estimated
+uplink per selected client per round is
+$2(Pb + 64\lceil P/G\rceil)$ bits. The factor of two counts the model and
+control-variate uploads. Each quantization group accounts for a 32-bit scale
+and a 32-bit minimum. `cumulative_uplink_bits` sums this estimate from the
+first round of the current seed. The runner reconstructs quantized values in
+PyTorch and estimates a packed payload. The estimate excludes downlink traffic,
+transport overhead, and transmission latency.
+
+## Reproducing experiments
+
+Record the code revision, dataset and partition settings, model, learning rates,
+participation fraction, quantization settings, and seeds when comparing runs.
+This standalone implementation uses its own defaults, groupwise reconstruction,
+and uplink accounting. Reproducing a paper table requires the corresponding
+experiment revision, configuration, and evaluation protocol.
+
+## Repository layout and license
+
+| File | Purpose |
+| --- | --- |
+| [FedJQCD.py](FedJQCD.py) | CLI, data loading and partitioning, training loop, evaluation, and CSV output |
+| [fedjqcd_core.py](fedjqcd_core.py) | Quantization, dual error feedback, client updates, and server aggregation |
+| [requirements.txt](requirements.txt) | Python package dependencies |
+
+Adapted from the [upstream FedJQCD repository](https://github.com/tao-xiaoyan/FedJQCD/tree/a08cfe705945233e60e7a8a806efe2d206661a74).
+Distributed under the [Apache License 2.0](LICENSE).
