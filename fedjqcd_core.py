@@ -58,13 +58,16 @@ class Client:
         self.model_residual = torch.zeros_like(parameters)
         self.control_residual = torch.zeros_like(parameters)
 
-    def train(self, weights, global_control, *, epochs, lr, bits, group_size):
+    def train(self, weights, global_control, *, epochs, lr, bits, group_size,
+              control_bits=None, control_group_size=None):
+        control_bits = bits if control_bits is None else control_bits
+        control_group_size = group_size if control_group_size is None else control_group_size
         self.model.train()
         with torch.no_grad():
             vector_to_parameters(weights.clone(), self.model.parameters())
 
         # The upstream runner simulates a quantized control broadcast at each client.
-        received_control = quantize_dequantize(global_control, bits, group_size)
+        received_control = quantize_dequantize(global_control, control_bits, control_group_size)
         correction = received_control - self.control
         device = weights.device
         loss_sum = 0.0
@@ -97,7 +100,7 @@ class Client:
             model_delta, self.model_residual, bits, group_size
         )
         uploaded_control, control_residual = with_feedback(
-            next_control - self.control, self.control_residual, bits, group_size
+            next_control - self.control, self.control_residual, control_bits, control_group_size
         )
         self.model_residual = model_residual
         self.control_residual = control_residual

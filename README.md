@@ -97,12 +97,18 @@ Run `python FedJQCD.py --help` for the full option list.
 | Channel | Quantization in this repository | Error feedback in this repository |
 | --- | --- | --- |
 | Model update | `--quant-bits` and `--group-size` set the quantization of the uploaded model increment. The global model is distributed at full precision. | Always enabled. Each client stores a model-update residual. |
-| Control-variate update | The same `--quant-bits` and `--group-size` also apply to the uploaded control increment and the simulated global-control downlink. | Always enabled on the control-variate upload. Each client stores a separate control-update residual. |
+| Control-variate update | `--quant-control-bits` and `--quant-control-group-size` set the quantization of the uploaded control increment and the simulated global-control downlink. | Always enabled on the control-variate upload. Each client stores a separate control-update residual. |
 
-Both channels share the CLI settings. The default is `--quant-bits 4 --group-size 64`,
-with supported bit widths of 1, 2, 4, and 8. The residual on either channel is
-the compensated input minus its reconstruction. The control downlink uses
-quantization directly.
+Each channel defaults to 4 bits and groups of 64 parameters. Supported bit widths
+are 1, 2, 4, and 8. For example, the following run uses 4 bits and groups of 64
+for model updates, and 8 bits and groups of 128 for control variates:
+
+~~~sh
+python FedJQCD.py --dataset MNIST --device cpu --num-clients 2 --rounds 1 --quant-bits 4 --group-size 64 --quant-control-bits 8 --quant-control-group-size 128
+~~~
+
+The residual on either channel is the compensated input minus its reconstruction.
+The control downlink uses quantization directly.
 
 ### Error-feedback ablations in the upstream runner
 
@@ -127,11 +133,11 @@ The output has one row per seed and communication round. `train_loss` is the
 mean of the selected clients' average batch losses. `test_loss` is the mean
 per-example test loss, and `accuracy` is reported as a fraction from 0 to 1.
 
-For a model with $P$ parameters, bit width $b$, and group size $G$, the estimated
-uplink per selected client per round is
-$2(Pb + 64\lceil P/G\rceil)$ bits. The factor of two counts the model and
-control-variate uploads. Each quantization group accounts for a 32-bit scale
-and a 32-bit minimum. `cumulative_uplink_bits` sums this estimate from the
+For a model with $P$ parameters, the estimated uplink per selected client per
+round is the sum of the model and control-variate payloads. A channel with bit
+width $b$ and group size $G$ contributes $Pb + 64\lceil P/G\rceil$ bits using
+its own settings. Each quantization group accounts for a 32-bit scale and a
+32-bit minimum. `cumulative_uplink_bits` sums this estimate from the
 first round of the current seed. The runner reconstructs quantized values in
 PyTorch and estimates a packed payload. The estimate excludes downlink traffic,
 transport overhead, and transmission latency.
