@@ -125,30 +125,4 @@ round is the sum of the model and control-variate payloads. A channel with bit
 width $b$ contributes $Pb + 64$ bits. The metadata accounts for a 32-bit scale
 and a 32-bit minimum for the vector. `cumulative_uplink_bits` sums this estimate from the
 first round of the current seed. The runner reconstructs quantized values in
-PyTorch and estimates a packed payload. The estimate excludes downlink traffic,
-transport overhead, and transmission latency.
-
-## Reproducing experiments
-
-Record the code revision, dataset and partition settings, model, learning rates,
-participation fraction, quantization settings, and seeds when comparing runs.
-With both feedback flags enabled, the client and server updates follow the
-upstream dual-quantization configuration with residual feedback, whole-vector
-quantization, and full-precision model downlink. This implementation preserves
-constant values in reconstruction and supports unsigned quantization code
-ranges. The upstream runner also draws additional random samples for its
-quantization-error diagnostic. These details, along with the standalone
-uplink accounting, can produce different metrics. Reproducing a paper table
-requires the corresponding experiment revision, configuration, and evaluation
-protocol.
-
-## Repository layout and license
-
-| File | Purpose |
-| --- | --- |
-| [FedJQCD.py](FedJQCD.py) | CLI, data loading and partitioning, training loop, evaluation, and CSV output |
-| [fedjqcd_core.py](fedjqcd_core.py) | Quantization, dual error feedback, client updates, and server aggregation |
-| [requirements.txt](requirements.txt) | Python package dependencies |
-
-Adapted from the [upstream FedJQCD repository](https://github.com/tao-xiaoyan/FedJQCD/tree/a08cfe705945233e60e7a8a806efe2d206661a74).
-Distributed under the [Apache License 2.0](LICENSE).
+PyTorch and estimates a packed payload.
