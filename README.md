@@ -2,9 +2,9 @@
 
 A PyTorch implementation of **Jointly Correcting Quantization Bias and Client
 Drift in Heterogeneous Federated Learning (FedJQCD)**. The implementation uses
-control variates to correct local SGD updates and maintains separate error
-feedback states for quantizing model and control-variate updates. Both upload
-channels use **4-bit stochastic quantization with a group size of 64** by default.
+control variates to correct local SGD updates and supports separate residual error
+feedback for the model and control-variate uploads. Both channels default to
+**4-bit stochastic quantization**.
 
 ## Installation
 
@@ -24,12 +24,13 @@ to require a CUDA-capable PyTorch installation.
 ## Quick start
 
 Run one communication round with two clients on a Dirichlet non-IID MNIST
-partition. Torchvision downloads the dataset on the first run. The command
+partition with both error-feedback channels enabled. Torchvision downloads the
+dataset on the first run. The command
 prints per-round accuracy and estimated uplink volume and saves them to
 `results/metrics.csv`.
 
 ~~~sh
-python FedJQCD.py --dataset MNIST --device cpu --num-clients 2 --rounds 1 --noniid
+python FedJQCD.py --dataset MNIST --device cpu --num-clients 2 --rounds 1 --noniid --use-ef --ef-control
 ~~~
 
 ## How FedJQCD works
@@ -50,9 +51,8 @@ python FedJQCD.py --dataset MNIST --device cpu --num-clients 2 --rounds 1 --noni
    It scales the mean reconstructed control increment by the fraction of
    clients selected before adding it to the global control variate.
 
-Quantization uses a separate minimum and scale for each group of flattened
-parameters, with stochastic rounding inside the group. A final short group
-uses its own range, and constant groups reconstruct to their constant value.
+Quantization uses one minimum and scale per flattened vector, with stochastic
+rounding. Constant vectors reconstruct to their constant value.
 
 ## Datasets and example runs
 
@@ -67,7 +67,7 @@ uses its own range, and constant groups reconstruct to their constant value.
 illustrate how to configure a run.
 
 ~~~sh
-python FedJQCD.py --dataset CIFAR10 --num-clients 10 --c 0.5 --rounds 20 --noniid --noniid-alpha 0.1 --seeds 0 1 2 --output results/cifar10_noniid.csv
+python FedJQCD.py --dataset CIFAR10 --num-clients 10 --c 0.5 --rounds 20 --noniid --noniid-alpha 0.1 --seeds 0 1 2 --output results/cifar10_noniid.csv --use-ef --ef-control
 ~~~
 
 **Shakespeare.** Point `--shakespeare-dir` to the folder containing the prepared
@@ -77,7 +77,7 @@ upstream format contains pickled NumPy objects. The prepared shards are
 available in the [upstream Shakespeare dataset](https://github.com/tao-xiaoyan/FedJQCD/tree/a08cfe705945233e60e7a8a806efe2d206661a74/dataset/Shakespeare).
 
 ~~~sh
-python FedJQCD.py --dataset Shakespeare --shakespeare-dir "/path/to/Shakespeare" --num-clients 2 --rounds 1 --device cpu --output results/shakespeare.csv
+python FedJQCD.py --dataset Shakespeare --shakespeare-dir "/path/to/Shakespeare" --num-clients 2 --rounds 1 --device cpu --output results/shakespeare.csv --use-ef --ef-control
 ~~~
 
 ## Training options
@@ -95,46 +95,24 @@ Run `python FedJQCD.py --help` for the full option list.
 
 ### Quantization and error feedback
 
-| Channel | Quantization in this repository | Error feedback in this repository |
+| Channel | Bit width | Enable residual error feedback |
 | --- | --- | --- |
-| Model update | `--quant-bits` and `--group-size` set the quantization of the uploaded model increment. The global model is distributed at full precision. | `--use-ef` / `--no-use-ef`. Enabled by default. |
-| Control-variate update | `--quant-control-bits` and `--quant-control-group-size` set the quantization of the uploaded control increment and the simulated global-control downlink. | `--ef-control` / `--no-ef-control`. Enabled by default on the control-variate upload. |
+| Model update | `--quant-bits` controls the uploaded model increment. The global model is distributed at full precision. | `--use-ef` |
+| Control-variate update | `--quant-control-bits` controls the uploaded control increment and simulated global-control downlink. | `--ef-control` |
 
-Each channel defaults to 4 bits and groups of 64 parameters. Supported bit widths
-are 1, 2, 4, and 8. For example, the following run uses 4 bits and groups of 64
-for model updates, and 8 bits and groups of 128 for control variates:
+Both channels support 1, 2, 4, and 8 bits. Each flag enables error feedback for
+its own upload channel. When the flag is omitted, that channel quantizes the raw
+increment. The control downlink uses quantization directly.
 
-~~~sh
-python FedJQCD.py --dataset MNIST --device cpu --num-clients 2 --rounds 1 --quant-bits 4 --group-size 64 --quant-control-bits 8 --quant-control-group-size 128
-~~~
-
-The residual on either channel is the compensated input minus its reconstruction.
-Disabling error feedback on a channel leaves its quantization active and quantizes
-the raw increment directly. The control downlink uses quantization directly.
-
-For example, keep model-update feedback enabled and turn off control-variate
-feedback:
+This example uses 4-bit model updates and 8-bit control variates, with residual
+error feedback on both upload channels:
 
 ~~~sh
-python FedJQCD.py --dataset MNIST --device cpu --num-clients 2 --rounds 1 --use-ef --no-ef-control
+python FedJQCD.py --dataset MNIST --device cpu --num-clients 2 --rounds 1 --quant-bits 4 --quant-control-bits 8 --use-ef --ef-control
 ~~~
 
-### Error-feedback ablations in the upstream runner
-
-The [upstream CLI](https://github.com/tao-xiaoyan/FedJQCD/blob/a08cfe705945233e60e7a8a806efe2d206661a74/FedJQCD.py)
-also exposes switches for disabling or enabling quantization in ablation runs:
-
-| Channel | Enable quantization | Set bit width and group size | Enable error feedback |
-| --- | --- | --- | --- |
-| Model update | `--use-quant` | `--quant-bits`, `--group-size` | `--use-ef` |
-| Control-variate update | `--quant-control` | `--quant-control-bits`, `--quant-control-group-size` | `--ef-control` |
-
-In the upstream CLI, `--ef-variant` selects a shared feedback rule for the
-enabled uplink channels. `residual` stores the raw quantization residual,
-`momentum` adds a fraction of the preceding feedback state (`--ef-beta`),
-`normalized` divides the residual by the compensated input's L2 norm plus
-a small numerical constant, and `clipped` bounds residual entries using
-`--ef-clip`. The standalone runner uses the `residual` rule wherever feedback is enabled.
+The [upstream runner](https://github.com/tao-xiaoyan/FedJQCD/blob/a08cfe705945233e60e7a8a806efe2d206661a74/FedJQCD.py)
+also provides alternative feedback rules for ablation experiments.
 
 ## Metrics and communication accounting
 
@@ -144,9 +122,8 @@ per-example test loss, and `accuracy` is reported as a fraction from 0 to 1.
 
 For a model with $P$ parameters, the estimated uplink per selected client per
 round is the sum of the model and control-variate payloads. A channel with bit
-width $b$ and group size $G$ contributes $Pb + 64\lceil P/G\rceil$ bits using
-its own settings. Each quantization group accounts for a 32-bit scale and a
-32-bit minimum. `cumulative_uplink_bits` sums this estimate from the
+width $b$ contributes $Pb + 64$ bits. The metadata accounts for a 32-bit scale
+and a 32-bit minimum for the vector. `cumulative_uplink_bits` sums this estimate from the
 first round of the current seed. The runner reconstructs quantized values in
 PyTorch and estimates a packed payload. The estimate excludes downlink traffic,
 transport overhead, and transmission latency.
@@ -155,9 +132,15 @@ transport overhead, and transmission latency.
 
 Record the code revision, dataset and partition settings, model, learning rates,
 participation fraction, quantization settings, and seeds when comparing runs.
-This standalone implementation uses its own defaults, groupwise reconstruction,
-and uplink accounting. Reproducing a paper table requires the corresponding
-experiment revision, configuration, and evaluation protocol.
+With both feedback flags enabled, the client and server updates follow the
+upstream dual-quantization configuration with residual feedback, whole-vector
+quantization, and full-precision model downlink. This implementation preserves
+constant values in reconstruction and supports unsigned quantization code
+ranges. The upstream runner also draws additional random samples for its
+quantization-error diagnostic. These details, along with the standalone
+uplink accounting, can produce different metrics. Reproducing a paper table
+requires the corresponding experiment revision, configuration, and evaluation
+protocol.
 
 ## Repository layout and license
 

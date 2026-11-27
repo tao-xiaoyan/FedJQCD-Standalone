@@ -145,11 +145,9 @@ def run(args, seed, writer, output, device):
     test_loader = DataLoader(test, batch_size=128)
     selected_count = max(1, int(args.c * len(clients)))
     parameter_count = server.weights.numel()
-    model_groups = math.ceil(parameter_count / args.group_size)
-    control_groups = math.ceil(parameter_count / args.quant_control_group_size)
-    # Each simulated channel has packed codes and two FP32 metadata values per group.
-    model_upload_bits = parameter_count * args.quant_bits + model_groups * 64
-    control_upload_bits = parameter_count * args.quant_control_bits + control_groups * 64
+    # Each simulated channel has packed codes and two FP32 metadata values per vector.
+    model_upload_bits = parameter_count * args.quant_bits + 64
+    control_upload_bits = parameter_count * args.quant_control_bits + 64
     upload_bits = model_upload_bits + control_upload_bits
 
     for round_number in range(1, args.rounds + 1):
@@ -157,9 +155,8 @@ def run(args, seed, writer, output, device):
         selected_clients = random.sample(clients, selected_count)
         updates = [
             client.train(weights, server.control, epochs=args.local_epochs, lr=args.eta_local,
-                         bits=args.quant_bits, group_size=args.group_size,
+                         bits=args.quant_bits, group_size=parameter_count,
                          control_bits=args.quant_control_bits,
-                         control_group_size=args.quant_control_group_size,
                          use_ef=args.use_ef, ef_control=args.ef_control)
             for client in selected_clients
         ]
@@ -191,23 +188,18 @@ def parse_args():
     parser.add_argument("--seeds", nargs="+", type=int, default=[0])
     parser.add_argument("--quant-bits", type=int, choices=[1, 2, 4, 8], default=4,
                         help="Bit width for model-update uploads.")
-    parser.add_argument("--group-size", type=int, default=64,
-                        help="Group size for model-update uploads.")
     parser.add_argument("--quant-control-bits", type=int, choices=[1, 2, 4, 8], default=4,
                         help="Bit width for control updates and global-control broadcasts.")
-    parser.add_argument("--quant-control-group-size", type=int, default=64,
-                        help="Group size for control updates and global-control broadcasts.")
-    parser.add_argument("--use-ef", action=argparse.BooleanOptionalAction, default=True,
+    parser.add_argument("--use-ef", action="store_true",
                         help="Enable residual error feedback for model-update uploads.")
-    parser.add_argument("--ef-control", action=argparse.BooleanOptionalAction, default=True,
+    parser.add_argument("--ef-control", action="store_true",
                         help="Enable residual error feedback for control-variate uploads.")
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
     parser.add_argument("--output", type=Path, default=Path("results/metrics.csv"))
     args = parser.parse_args()
 
-    for option in ("num_clients", "rounds", "local_epochs", "batch_size", "group_size",
-                   "quant_control_group_size", "feature_dim", "eta_local", "eta_global",
-                   "noniid_alpha"):
+    for option in ("num_clients", "rounds", "local_epochs", "batch_size", "feature_dim",
+                   "eta_local", "eta_global", "noniid_alpha"):
         value = getattr(args, option)
         if not math.isfinite(value) or value <= 0:
             parser.error(f"--{option.replace('_', '-')} must be positive and finite.")
