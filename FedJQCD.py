@@ -159,7 +159,8 @@ def run(args, seed, writer, output, device):
             client.train(weights, server.control, epochs=args.local_epochs, lr=args.eta_local,
                          bits=args.quant_bits, group_size=args.group_size,
                          control_bits=args.quant_control_bits,
-                         control_group_size=args.quant_control_group_size)
+                         control_group_size=args.quant_control_group_size,
+                         use_ef=args.use_ef, ef_control=args.ef_control)
             for client in selected_clients
         ]
         server.step(updates, args.eta_global)
@@ -196,6 +197,10 @@ def parse_args():
                         help="Bit width for control updates and global-control broadcasts.")
     parser.add_argument("--quant-control-group-size", type=int, default=64,
                         help="Group size for control updates and global-control broadcasts.")
+    parser.add_argument("--use-ef", action=argparse.BooleanOptionalAction, default=True,
+                        help="Enable residual error feedback for model-update uploads.")
+    parser.add_argument("--ef-control", action=argparse.BooleanOptionalAction, default=True,
+                        help="Enable residual error feedback for control-variate uploads.")
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
     parser.add_argument("--output", type=Path, default=Path("results/metrics.csv"))
     args = parser.parse_args()

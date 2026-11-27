@@ -40,10 +40,11 @@ python FedJQCD.py --dataset MNIST --device cpu --num-clients 2 --rounds 1 --noni
 2. **Local training.** Each selected client runs local SGD with the correction
    `received global control − local control`. The change in weights and the
    actual number of SGD steps determine the raw control-variate increment.
-3. **Dual error feedback.** On each upload channel, the client adds the previous
-   residual to the new increment, quantizes the result, and stores the
-   difference between the compensated input and its reconstruction. The client
-   updates its local control variate with the reconstructed control increment.
+3. **Dual error feedback.** On each upload channel with feedback enabled, the
+   client adds the previous residual to the new increment, quantizes the result,
+   and stores the difference between the compensated input and its reconstruction.
+   The client updates its local control variate with the reconstructed control
+   increment.
 4. **Server aggregation.** The server averages the reconstructed model
    increments across selected clients and applies the server learning rate.
    It scales the mean reconstructed control increment by the fraction of
@@ -96,8 +97,8 @@ Run `python FedJQCD.py --help` for the full option list.
 
 | Channel | Quantization in this repository | Error feedback in this repository |
 | --- | --- | --- |
-| Model update | `--quant-bits` and `--group-size` set the quantization of the uploaded model increment. The global model is distributed at full precision. | Always enabled. Each client stores a model-update residual. |
-| Control-variate update | `--quant-control-bits` and `--quant-control-group-size` set the quantization of the uploaded control increment and the simulated global-control downlink. | Always enabled on the control-variate upload. Each client stores a separate control-update residual. |
+| Model update | `--quant-bits` and `--group-size` set the quantization of the uploaded model increment. The global model is distributed at full precision. | `--use-ef` / `--no-use-ef`. Enabled by default. |
+| Control-variate update | `--quant-control-bits` and `--quant-control-group-size` set the quantization of the uploaded control increment and the simulated global-control downlink. | `--ef-control` / `--no-ef-control`. Enabled by default on the control-variate upload. |
 
 Each channel defaults to 4 bits and groups of 64 parameters. Supported bit widths
 are 1, 2, 4, and 8. For example, the following run uses 4 bits and groups of 64
@@ -108,12 +109,20 @@ python FedJQCD.py --dataset MNIST --device cpu --num-clients 2 --rounds 1 --quan
 ~~~
 
 The residual on either channel is the compensated input minus its reconstruction.
-The control downlink uses quantization directly.
+Disabling error feedback on a channel leaves its quantization active and quantizes
+the raw increment directly. The control downlink uses quantization directly.
+
+For example, keep model-update feedback enabled and turn off control-variate
+feedback:
+
+~~~sh
+python FedJQCD.py --dataset MNIST --device cpu --num-clients 2 --rounds 1 --use-ef --no-ef-control
+~~~
 
 ### Error-feedback ablations in the upstream runner
 
 The [upstream CLI](https://github.com/tao-xiaoyan/FedJQCD/blob/a08cfe705945233e60e7a8a806efe2d206661a74/FedJQCD.py)
-exposes separate channel switches for ablation runs:
+also exposes switches for disabling or enabling quantization in ablation runs:
 
 | Channel | Enable quantization | Set bit width and group size | Enable error feedback |
 | --- | --- | --- | --- |
@@ -125,7 +134,7 @@ enabled uplink channels. `residual` stores the raw quantization residual,
 `momentum` adds a fraction of the preceding feedback state (`--ef-beta`),
 `normalized` divides the residual by the compensated input's L2 norm plus
 a small numerical constant, and `clipped` bounds residual entries using
-`--ef-clip`. The standalone runner uses the `residual` rule on both uploads.
+`--ef-clip`. The standalone runner uses the `residual` rule wherever feedback is enabled.
 
 ## Metrics and communication accounting
 

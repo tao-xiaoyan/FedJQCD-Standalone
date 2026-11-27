@@ -36,7 +36,10 @@ def quantize_dequantize(vector: torch.Tensor, bits: int, group_size: int) -> tor
     return restored
 
 
-def with_feedback(delta, residual, bits, group_size):
+def with_feedback(delta, residual, bits, group_size, *, enabled=True):
+    if not enabled:
+        return quantize_dequantize(delta, bits, group_size), torch.zeros_like(residual)
+
     corrected = delta + residual
     reconstructed = quantize_dequantize(corrected, bits, group_size)
     return reconstructed, corrected - reconstructed
@@ -59,7 +62,7 @@ class Client:
         self.control_residual = torch.zeros_like(parameters)
 
     def train(self, weights, global_control, *, epochs, lr, bits, group_size,
-              control_bits=None, control_group_size=None):
+              control_bits=None, control_group_size=None, use_ef=True, ef_control=True):
         control_bits = bits if control_bits is None else control_bits
         control_group_size = group_size if control_group_size is None else control_group_size
         self.model.train()
@@ -97,10 +100,11 @@ class Client:
         model_delta = parameters_to_vector(self.model.parameters()).detach() - weights
         next_control = self.control - received_control - model_delta / (lr * steps)
         uploaded_model, model_residual = with_feedback(
-            model_delta, self.model_residual, bits, group_size
+            model_delta, self.model_residual, bits, group_size, enabled=use_ef
         )
         uploaded_control, control_residual = with_feedback(
-            next_control - self.control, self.control_residual, control_bits, control_group_size
+            next_control - self.control, self.control_residual, control_bits, control_group_size,
+            enabled=ef_control,
         )
         self.model_residual = model_residual
         self.control_residual = control_residual
